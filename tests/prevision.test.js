@@ -288,6 +288,44 @@ test('v3.9 Presupuesto por mes natural (vista por meses) y estado en el Resumen'
   assert.strictEqual(PL.presupuestos([{ ...COMB, id: 'a', importe: 150, updatedAt: 1 }, { ...COMB, id: 'b', updatedAt: 2 }, { ...COMB, id: 'c', deleted: true }]).map(p => p.id).join(), 'b');
 });
 
+test('v3.11.1: el importe de un presupuesto puede cambiar solo en un periodo y volver al general', () => {
+  const movs = [{ tipo: 'gasto', categoria: 'Combustible', fecha: '2026-11-28', importe: 80 }];
+  const clave = PL.clavePeriodo('nomina', '2026-11-27');
+  assert.strictEqual(clave, 'nomina:2026-11-27');
+  assert.strictEqual(PL.clavePeriodo('mes', '2026-12-01'), 'mes:2026-12');
+  const con = PL.aplicarExcepcion(COMB, clave, 150);
+  assert.strictEqual(con.importe, 200);
+  assert.strictEqual(con.excepciones[clave], 150);
+  assert.strictEqual(COMB.excepciones, undefined, 'no muta el presupuesto original');
+  const e = PL.estado(con, movs, '2026-11-27', '2026-12-21', clave);
+  eq(e.presupuesto, 150); eq(e.general, 200); eq(e.gastado, 80); eq(e.queda, 70); assert.strictEqual(e.especial, true);
+  const otro = PL.estado(con, movs, '2026-12-22', '2027-01-21', 'nomina:2026-12-22');
+  eq(otro.presupuesto, 200); eq(otro.queda, 200); assert.strictEqual(otro.especial, false);
+  const sin = PL.aplicarExcepcion(con, clave, null);
+  assert.ok(!sin.excepciones);
+  eq(PL.estado(sin, movs, '2026-11-27', '2026-12-21', clave).presupuesto, 200);
+  assert.ok(!PL.aplicarExcepcion(COMB, clave, 200).excepciones, 'el mismo importe que el general no se guarda');
+  assert.strictEqual(PL.normalizarExcepciones(undefined, 200), null);
+  assert.deepStrictEqual(PL.normalizarExcepciones({ 'nomina:2026-11-27': 150, foo: 9, 'mes:2026-12': 200, 'mes:2026-11': -5, 'mes:2027-01': 0 }, 200), { 'nomina:2026-11-27': 150, 'mes:2027-01': 0 });
+  const P = prev39({
+    previstos: [{ ...con }],
+    movimientos: [nomMov('2026-11-27'), { id: 'cf', tipo: 'gasto', categoria: 'Combustible', fecha: '2026-11-28', importe: 80 }]
+  });
+  assert.strictEqual(P.meses[0].desde, '2026-11-27');
+  eq(P.meses[0].presupuestosDet[0].presupuesto, 150); eq(P.meses[0].presupuestos, 70);
+  eq(P.meses[1].presupuestosDet[0].presupuesto, 200); eq(P.meses[1].presupuestos, 200);
+  assert.strictEqual(P.meses[1].presupuestosDet[0].especial, false);
+  const mes = PL.aplicarExcepcion(COMB, 'mes:2026-11', 90);
+  const Pm = prev39({ porNomina: false, previstos: [mes] });
+  assert.strictEqual(Pm.modo, 'mes');
+  eq(Pm.meses[0].presupuestosDet[0].presupuesto, 90); eq(Pm.meses[0].presupuestos, 90);
+  eq(Pm.meses[1].presupuestosDet[0].presupuesto, 200);
+  const AC = require('../js/analysis-export.js');
+  const json = AC.construir({ previstos: [con], movimientos: [], activos: [], operaciones: [], precios: [] }, { hoy: '2026-11-30' }).json;
+  assert.strictEqual(json.planificacion[0].importe, 200);
+  assert.strictEqual(json.planificacion[0].excepciones[clave], 150);
+});
+
 let ok = 0, ko = 0;
 for (const [name, fn] of tests) {
   try { fn(); ok++; console.log('PASS', name); }

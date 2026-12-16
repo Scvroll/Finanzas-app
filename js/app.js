@@ -211,7 +211,11 @@ const NORMALIZAR = {
   previstos(p) {
     if (!(num(p.importe) > 0)) return null;
     const base = { id: p.id || uid(), importe: round2(num(p.importe)), categoria: txt(p.categoria) };
-    if (p.tipo === 'presupuesto') return base.categoria ? { ...base, tipo: 'presupuesto', activo: p.activo !== false } : null;
+    if (p.tipo === 'presupuesto') {
+      if (!base.categoria) return null;
+      const ex = PlanCore.normalizarExcepciones(p.excepciones, base.importe);
+      return { ...base, tipo: 'presupuesto', activo: p.activo !== false, ...(ex ? { excepciones: ex } : {}) };
+    }
     if (p.tipo !== 'ingreso') return null;
     const ym = v => /^\d{4}-\d{2}$/.test(v || '') ? v : '';
     const o = { ...base, tipo: 'ingreso', descripcion: txt(p.descripcion), repetir: p.repetir === 'una' ? 'una' : 'anual', conNomina: p.conNomina !== false,

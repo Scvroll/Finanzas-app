@@ -187,7 +187,8 @@
       const yaVar = p.actual ? variableDe(movs.filter(m => m.fecha <= hoy && m.fecha >= p.desde), '', catPres) : 0;
       const vaVar = Math.max(0, cent(varMes) - yaVar);   // en el periodo actual, solo lo que falta por gastar
       // v3.9: presupuestos: lo que queda de cada uno en el periodo (lo gastado ya está en el saldo o apuntado arriba)
-      const presDet = pres.map(pr => ({ ...PL.estado(pr, movs, p.desde, p.hasta) }));
+      const claveP = PL.clavePeriodo(modo, modo === 'nomina' ? p.desde : p.mes);
+      const presDet = pres.map(pr => ({ ...PL.estado(pr, movs, p.desde, p.hasta, claveP) }));
       const pre = presDet.reduce((s, x) => s + cent(x.queda), 0);
       const va = vaVar + pre;   // se reparte por igual en los días del periodo, como el variable
       const fin = ini + ing - fij - cuo - va;

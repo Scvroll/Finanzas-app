@@ -1,8 +1,10 @@
 /* Planificación (v3.9): presupuestos por categoría e ingresos previstos (pagas extra, productividad, ingresos puntuales).
    Lógica pura (sin DOM), probada con node (tests/plan.test.js y tests/prevision.test.js). Todo se suma en céntimos.
    Registros de la colección sincronizada «previstos»:
-   - Presupuesto: { id, tipo: 'presupuesto', categoria, importe (por periodo de nómina o por mes), activo }
+   - Presupuesto: { id, tipo: 'presupuesto', categoria, importe (por periodo de nómina o por mes), activo,
+       excepciones?: { 'nomina:AAAA-MM-DD': €, 'mes:AAAA-MM': € } }
        En la Previsión cuenta como un gasto fijo de `importe` en cada periodo (en el actual, solo lo que queda: presupuesto − gastado).
+       `excepciones` cambia el importe de un solo periodo (v3.11.1); el resto sigue con `importe`. Se puede quitar y vuelve el general.
        Los gastos reales de esa categoría (fijos o variables) gastan del presupuesto: no se cuentan dos veces.
    - Ingreso previsto: { id, tipo: 'ingreso', descripcion, categoria, importe, repetir: 'anual' | 'una',
        meses: [6, 12] (si es anual), mes: 'AAAA-MM' (si es una vez), conNomina (llega con la nómina) | dia,
@@ -28,16 +30,56 @@
   const categoriasConPresupuesto = previstos => new Set(presupuestos(previstos).map(p => p.categoria));
   const ingresos = previstos => (previstos || []).filter(p => vivo(p) && p.tipo === 'ingreso' && cent(p.importe) > 0);
 
+  /** Clave de un periodo para una excepción: «nomina:2026-11-26» o «mes:2026-12». Vacío si no es un periodo. */
+  function clavePeriodo(modo, ref) {
+    const s = String(ref || '');
+    if (modo === 'nomina' && /^\d{4}-\d{2}-\d{2}$/.test(s)) return 'nomina:' + s;
+    if (modo === 'mes' && /^\d{4}-\d{2}/.test(s)) return 'mes:' + s.slice(0, 7);
+    return '';
+  }
+  const CLAVE_OK = /^(nomina:\d{4}-\d{2}-\d{2}|mes:\d{4}-\d{2})$/;
+  /** Deja solo excepciones válidas y distintas del importe general. Sin ninguna, null (el registro queda como antes). */
+  function normalizarExcepciones(raw, general) {
+    if (!raw || typeof raw !== 'object') return null;
+    const g = cent(general), o = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (!CLAVE_OK.test(k) || !isFinite(Number(v)) || Number(v) < 0) continue;
+      const n = cent(v);
+      if (Math.abs(n - g) < 1) continue;
+      o[k] = n / 100;
+    }
+    return Object.keys(o).length ? o : null;
+  }
+  /** Importe que cuenta en `clave`: la excepción de ese periodo, o el general. */
+  function importeEn(pres, clave) {
+    const general = cent(pres && pres.importe) / 100;
+    const ex = normalizarExcepciones(pres && pres.excepciones, general);
+    const especial = !!(clave && ex && Object.prototype.hasOwnProperty.call(ex, clave));
+    return { importe: especial ? ex[clave] : general, general, especial, clave: clave || '' };
+  }
+  /** Copia del presupuesto con la excepción puesta (importe ≥ 0) o quitada (null: vuelve al general). No muta el original. */
+  function aplicarExcepcion(pres, clave, importe) {
+    const next = { ...pres, excepciones: { ...(pres && pres.excepciones || {}) } };
+    if (!clave) return pres;
+    if (importe === null || importe === undefined || importe === '') delete next.excepciones[clave];
+    else next.excepciones[clave] = Number(importe);
+    const ex = normalizarExcepciones(next.excepciones, pres.importe);
+    if (ex) next.excepciones = ex; else delete next.excepciones;
+    return next;
+  }
   /** Gastado en una categoría entre dos fechas (incluidas): gastos reales (fijos o variables), sin compras financiadas ni cuotas de deudas. */
   function gastado(movs, categoria, desde, hasta) {
     return (movs || []).filter(m => vivo(m) && m.tipo === 'gasto' && m.categoria === categoria && !m.financiadoPor && !m.deudaId && m.fecha >= desde && m.fecha <= hasta)
       .reduce((s, m) => s + cent(m.importe), 0) / 100;
   }
-  /** Estado de un presupuesto en un periodo: cuánto llevas gastado, cuánto queda o cuánto te has pasado. */
-  function estado(pres, movs, desde, hasta) {
-    const P = cent(pres.importe), G = Math.round(gastado(movs, pres.categoria, desde, hasta) * 100);
-    return { id: pres.id, categoria: pres.categoria, presupuesto: P / 100, gastado: G / 100, queda: Math.max(0, P - G) / 100, excedido: Math.max(0, G - P) / 100,
-      pct: P ? Math.round(G * 1000 / P) / 10 : 0 };
+  /** Estado de un presupuesto en un periodo: cuánto llevas gastado, cuánto queda o cuánto te has pasado.
+      `clave` (opcional): si ese periodo tiene excepción, el tope es esa y no el importe general. */
+  function estado(pres, movs, desde, hasta, clave) {
+    const imp = importeEn(pres, clave);
+    const P = cent(imp.importe), G = Math.round(gastado(movs, pres.categoria, desde, hasta) * 100);
+    return { id: pres.id, categoria: pres.categoria, presupuesto: P / 100, general: imp.general, especial: imp.especial, clave: imp.clave,
+      gastado: G / 100, queda: Math.max(0, P - G) / 100, excedido: Math.max(0, G - P) / 100,
+      pct: P ? Math.round(G * 1000 / P) / 10 : (G ? 100 : 0) };
   }
 
   /** ¿Toca este ingreso previsto en el mes `ym`? */
@@ -70,7 +112,7 @@
     return `cada año en ${lista}`;
   }
 
-  const api = { presupuestos, categoriasConPresupuesto, ingresos, gastado, estado, tocaEn, ocurrencias, cobrado, textoCuando, MESES };
+  const api = { presupuestos, categoriasConPresupuesto, ingresos, gastado, estado, clavePeriodo, normalizarExcepciones, importeEn, aplicarExcepcion, tocaEn, ocurrencias, cobrado, textoCuando, MESES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PlanCore = api;
 })(typeof self !== 'undefined' ? self : globalThis);
