@@ -216,6 +216,84 @@ test('Copia para análisis: cuentas con saldo, traspasos fuera de gasto/ingreso 
   assert.strictEqual(viejo.cuentas.length, 0); assert.strictEqual(viejo.totales.dineroEnCuentas, 0);
 });
 
+/* v3.11.1: ingresos/gastos en cuentas que no son del día a día no entran en el resultado;
+   un traspaso desde esa cuenta a una del día a día sí mueve el saldo, como antes. */
+test('Ingreso y gasto en una cuenta que no es del día a día no cambian el resultado; el traspaso a una del día a día sí mueve el saldo', () => {
+  const PC = require('../js/periodos-core.js');
+  const AC = require('../js/analysis-export.js');
+  const cuentas = [
+    { id: 'dia', nombre: 'BBVA', tipo: 'corriente', saldoInicial: 1000, fechaSaldo: '2026-10-01', activa: true },
+    { id: 'aho', nombre: 'MyInvestor', tipo: 'ahorro', saldoInicial: 500, fechaSaldo: '2026-10-01', activa: true }
+  ];
+  const baseMovs = [
+    { id: 'n', tipo: 'ingreso', fecha: '2026-11-02', importe: 2000, categoria: 'Nómina', tipoIngreso: 'nomina', cuentaId: 'dia' },
+    { id: 'g', tipo: 'gasto', fecha: '2026-11-05', importe: 100, categoria: 'Super', cuentaId: 'dia' }
+  ];
+  const vacio = { traspasos: [], regularizaciones: [], operaciones: [], activos: [] };
+  const base = { cuentas, movimientos: baseMovs, ...vacio };
+  const extra = [
+    { id: 'i', tipo: 'ingreso', fecha: '2026-11-13', importe: 0.02, categoria: 'Dividendos', cuentaId: 'aho' },
+    { id: 'e', tipo: 'gasto', fecha: '2026-11-20', importe: 40, categoria: 'Otros', cuentaId: 'aho' }
+  ];
+  const con = { ...base, movimientos: [...baseMovs, ...extra] };
+  const igual = (a, b, msg) => { assert.strictEqual(a.ingresos, b.ingresos, msg + ' ingresos'); assert.strictEqual(a.gastos, b.gastos, msg + ' gastos'); assert.strictEqual(a.fuera, 0, msg + ' fuera'); assert.strictEqual(a.saldoFinal, b.saldoFinal, msg + ' saldo final'); assert.strictEqual(a.traspasos, b.traspasos, msg + ' traspasos'); assert.strictEqual(PC.resultado(a).resultado, PC.resultado(b).resultado, msg + ' resultado'); };
+  igual(CC.saldoMes(con, '2026-11'), CC.saldoMes(base, '2026-11'), 'mes');
+  igual(CC.saldoAnio(con, '2026'), CC.saldoAnio(base, '2026'), 'año');
+  igual(CC.saldoPeriodo(con, '2026-10-28', '2026-11-25'), CC.saldoPeriodo(base, '2026-10-28', '2026-11-25'), 'nómina');
+  // el saldo de la cuenta de ahorro sí incluye su ingreso y su gasto
+  const aho = CC.saldos(con, '2026-12-31').lista.find(x => x.cuenta.id === 'aho');
+  assert.strictEqual(aho.ingresos, 0.02); assert.strictEqual(aho.gastos, 40); assert.strictEqual(aho.saldo, round(500 + 0.02 - 40));
+  const dia = CC.saldos(con, '2026-12-31').lista.find(x => x.cuenta.id === 'dia');
+  assert.strictEqual(dia.ingresos, 2000); assert.strictEqual(dia.gastos, 100); assert.strictEqual(dia.saldo, 2900);
+  // traspaso desde la cuenta de ahorro a la del día a día: el saldo del día a día sube y «Ahorrado» baja; el resultado no
+  const tra = { ...con, traspasos: [{ id: 't', fecha: '2026-11-21', origenId: 'aho', destinoId: 'dia', importe: 25, comision: 0 }] };
+  const sm = CC.saldoMes(tra, '2026-11'), sm0 = CC.saldoMes(con, '2026-11');
+  assert.strictEqual(sm.traspasos, 25); assert.strictEqual(sm.saldoFinal, round(sm0.saldoFinal + 25));
+  assert.strictEqual(sm.ingresos, sm0.ingresos); assert.strictEqual(sm.gastos, sm0.gastos);
+  assert.strictEqual(PC.resultado(sm).resultado, PC.resultado(sm0).resultado);
+  assert.strictEqual(PC.ahorro(sm, sm.ingresos).ahorrado, -25);
+  const sTra = CC.saldos(tra, '2026-12-31');
+  assert.strictEqual(sTra.lista.find(x => x.cuenta.id === 'aho').traspasosSalida, 25);
+  assert.strictEqual(sTra.lista.find(x => x.cuenta.id === 'dia').traspasosEntrada, 25);
+  assert.strictEqual(sTra.lista.find(x => x.cuenta.id === 'aho').saldo, round(500 + 0.02 - 40 - 25));
+  assert.strictEqual(sTra.lista.find(x => x.cuenta.id === 'dia').saldo, 2925);
+  // al revés (del día a día al ahorro) sigue saliendo del saldo y cuenta como ahorrado
+  const ida = { ...base, traspasos: [{ id: 't2', fecha: '2026-11-22', origenId: 'dia', destinoId: 'aho', importe: 80, comision: 0 }] };
+  const smIda = CC.saldoMes(ida, '2026-11');
+  assert.strictEqual(smIda.traspasos, -80); assert.strictEqual(smIda.saldoFinal, round(CC.saldoMes(base, '2026-11').saldoFinal - 80));
+  assert.strictEqual(PC.ahorro(smIda, smIda.ingresos).ahorrado, 80);
+  assert.strictEqual(PC.resultado(smIda).resultado, PC.resultado(CC.saldoMes(base, '2026-11')).resultado);
+  // lo anterior al inicio de las cuentas del día a día sigue en ingresos (lo compensa «previo»)
+  const antes = { ...base, movimientos: [...baseMovs, { id: 'old', tipo: 'ingreso', fecha: '2026-09-01', importe: 7, categoria: 'Otros', cuentaId: 'aho' }] };
+  const sep = CC.saldoMes(antes, '2026-09');
+  assert.strictEqual(sep.ingresos, 7); assert.strictEqual(sep.fuera, 0); assert.strictEqual(sep.sinSaldo, true);
+  // si la cuenta de ahorro se marca como del día a día, su ingreso vuelve a contar
+  const marcada = { ...con, cuentas: [cuentas[0], { ...cuentas[1], enSaldoMes: true }] };
+  assert.strictEqual(CC.saldoMes(marcada, '2026-11').ingresos, round(2000 + 0.02));
+  assert.strictEqual(CC.saldoMes(marcada, '2026-11').gastos, 140);
+  // sin ninguna cuenta del día a día se sigue sumando todo (no hay saldo de cuentas que proteger)
+  const solo = { cuentas: [cuentas[1]], movimientos: con.movimientos, ...vacio };
+  assert.strictEqual(CC.saldoMes(solo, '2026-11').modo, 'movimientos');
+  assert.strictEqual(CC.saldoMes(solo, '2026-11').ingresos, round(2000 + 0.02));
+  // la copia de análisis usa la misma regla y la fórmula del saldo sigue cuadrando
+  const exp = AC.construir(con, { hoy: '2026-11-30', ahora: '2026-11-30T00:00:00Z' }).json;
+  const mes = exp.resumenMensual.find(r => r.mes === '2026-11');
+  const saldo = CC.saldoMes(con, '2026-11');
+  assert.strictEqual(mes.ingresos, saldo.ingresos); assert.strictEqual(mes.gastos, saldo.gastos); assert.strictEqual(mes.movimientosEnCuentasAhorro, 0);
+  assert.strictEqual(mes.saldoFinal, saldo.saldoFinal);
+  const formula = mes.saldoInicial + mes.ingresos - mes.gastos + mes.anteriorAlInicioDeCuentas + mes.traspasadoAhorroInversion + mes.inversionDesdeCuentasDelDia + mes.movimientosEnCuentasAhorro + mes.ajustesSaldo + mes.aperturaCuentas;
+  near(formula, mes.saldoFinal, 0.001, 'fórmula del saldo en la copia');
+  assert.strictEqual(exp.gastosPorCategoria['2026-11'].Super, 100);
+  assert.ok(!exp.gastosPorCategoria['2026-11'].Otros, 'el gasto de la cuenta de ahorro no entra en las categorías del periodo');
+  assert.strictEqual(exp.cuentas.find(c => c.id === 'aho').ingresos, 0.02);
+  assert.strictEqual(exp.cuentas.find(c => c.id === 'aho').gastos, 40);
+  const ctx = CC.contextoResultado(con);
+  assert.strictEqual(CC.cuentaEnResultado(extra[0], ctx), false);
+  assert.strictEqual(CC.cuentaEnResultado(extra[1], ctx), false);
+  assert.strictEqual(CC.cuentaEnResultado(baseMovs[0], ctx), true);
+  assert.strictEqual(CC.cuentaEnResultado({ fecha: '2026-11-01', importe: 5, tipo: 'ingreso' }, ctx), true);
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const [name, fn] of tests) {

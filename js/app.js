@@ -477,10 +477,11 @@ const Store = {
    ========================================================= */
 const Calc = {
   /** Las compras financiadas no cuentan como gasto del mes: cuentan sus cuotas al pagarse. */
-  resumenMes(movs, ym) {   // ym: 'YYYY-MM' (mes) o 'YYYY' (año)
+  resumenMes(movs, ym) {   // ym: 'YYYY-MM' (mes), 'YYYY' (año) o rango { desde, hasta }
     const r = { ingresos: 0, gastos: 0, nI: 0, nG: 0, fijos: 0, variables: 0, deuda: 0, interesesDeuda: 0, nomina: 0, extra: 0, otrosIngresos: 0, financiado: 0 };
+    const ctx = CuentasCore.contextoResultado(this.datosCuentas());
     for (const m of movs) {
-      if (!CuentasCore.enRango(m.fecha, ym)) continue;   // ym: prefijo o rango { desde, hasta } (periodo de nómina, v3.8)
+      if (!CuentasCore.enRango(m.fecha, ym) || !CuentasCore.cuentaEnResultado(m, ctx)) continue;   // ym: prefijo o rango (v3.8). v3.11.1: no entra lo de cuentas que no son del día a día
       if (m.tipo === 'ingreso') {
         r.ingresos += m.importe; r.nI++;
         if (m.tipoIngreso === 'nomina') r.nomina += m.importe; else if (m.tipoIngreso === 'extra') r.extra += m.importe; else r.otrosIngresos += m.importe;
@@ -497,8 +498,8 @@ const Calc = {
     return r;
   },
   gastosPorCategoria(movs, ym) {
-    const map = {};
-    for (const m of movs) if (m.tipo === 'gasto' && !m.financiadoPor && CuentasCore.enRango(m.fecha, ym)) map[m.categoria] = round2((map[m.categoria] || 0) + m.importe);
+    const map = {}, ctx = CuentasCore.contextoResultado(this.datosCuentas());
+    for (const m of movs) if (m.tipo === 'gasto' && !m.financiadoPor && CuentasCore.enRango(m.fecha, ym) && CuentasCore.cuentaEnResultado(m, ctx)) map[m.categoria] = round2((map[m.categoria] || 0) + m.importe);
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
   },
   ultimos12(movs, ym) {
@@ -759,7 +760,7 @@ function renderSaldoMes(s, P) {
   const inv = CuentasCore.invertidoPeriodo(Store.list('operaciones'), P.clave);
   const invTxt = inv.n ? ` Este ${P.nombre} invertiste ${eur(inv.neto)} (${inv.n} operación${inv.n === 1 ? '' : 'es'}): lo ves en Inversiones, no cambia este saldo.` : '';
   let nota = s.modo === 'cuentas'
-    ? `El saldo empieza el ${inicioTxt}, con el saldo real de tus cuentas del día a día. Cuentan: ${liquidas.map(c => esc(c.nombre)).join(', ') || 'ninguna'}${fuera.length ? `. Aparte (ahorro/inversión): ${fuera.map(c => esc(c.nombre)).join(', ')}` : ''}. Lo que pasas entre cuentas del día a día no cambia el saldo; lo que pasas a ahorro/inversión sale de él. Las compras de inversión sin cuenta no lo tocan. Lo puedes cambiar en cada cuenta (Cuentas → ✏️).`
+    ? `El saldo empieza el ${inicioTxt}, con el saldo real de tus cuentas del día a día. Cuentan: ${liquidas.map(c => esc(c.nombre)).join(', ') || 'ninguna'}${fuera.length ? `. Aparte (ahorro/inversión): ${fuera.map(c => esc(c.nombre)).join(', ')}` : ''}. Lo que pasas entre cuentas del día a día no cambia el saldo; lo que pasas a ahorro/inversión sale de él. Un ingreso o gasto apuntado en una cuenta de ahorro/inversión no entra en el resultado de este periodo. Las compras de inversión sin cuenta no lo tocan. Lo puedes cambiar en cada cuenta (Cuentas → ✏️).`
       + (s.sinCuentaDespues ? ` Tienes ${s.sinCuentaDespues} movimiento(s) sin cuenta: también cuentan aquí, así que este saldo puede no cuadrar con el de tus cuentas hasta que se la pongas.` : '')
     : `Calculado con tus ingresos y gastos acumulados desde ${s.primerMes ? monthLabel(s.primerMes) : 'tu primer movimiento'}, sin crear movimientos: si cambias un mes pasado, se recalcula solo. Las compras de inversión no lo tocan. Si añades tus cuentas (pestaña Cuentas) con su saldo, se usará el saldo real.`;
   let tabla = '';

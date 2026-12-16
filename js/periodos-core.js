@@ -95,7 +95,8 @@
       `saldo`: objeto de CuentasCore.saldoPeriodo/saldosRangos/saldoMes/saldoAnio. Si acumulaste lo que sobró, está en el
       saldo inicial; si lo traspasaste a ahorro (traspaso de cierre, cuenta el día antes), ya no está y el resultado puede
       salir negativo. Sin saldo (antes de tus cuentas): solo ingresos − gastos. `previo` (ingresos/gastos anteriores al
-      inicio de tus cuentas dentro del periodo) se descuenta porque ya está en el saldo real de apertura. Todo en céntimos. */
+      inicio de tus cuentas dentro del periodo) se descuenta porque ya está en el saldo real de apertura.
+      v3.11.1: esos ingresos y gastos ya no incluyen lo apuntado en cuentas que no son del día a día. Todo en céntimos. */
   function resultado(saldo) {
     const c = n => { const v = Number(n) || 0; return Math.round(v * 100 + (v >= 0 ? 1e-7 : -1e-7)); };
     const s = saldo || {}, conArrastre = !s.sinSaldo && s.saldoInicial !== null && s.saldoInicial !== undefined;
