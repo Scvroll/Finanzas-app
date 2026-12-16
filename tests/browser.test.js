@@ -902,14 +902,15 @@ function track(page, errors, tag) {
     ok((await txt('#prevSaldoHoy')).includes('902,07'), 'saldo de hoy 902,07 (el real de las cuentas)');
     const meses = await page.$$eval('[data-prev-mes]', els => els.map(e => ({ mes: e.dataset.prevMes, estado: e.querySelector('[data-prev-estado]').textContent, sobra: e.querySelector('[data-prev-sobra]').textContent, aviso: e.querySelector('[data-prev-aviso]')?.textContent || '', abierto: e.querySelector('details').open, items: e.querySelectorAll('.prev-item').length, tabla: e.querySelector('.prev-resumen').textContent })));
     ok(meses.length === 13 && meses[0].mes === '2026-11' && meses[12].mes === '2027-11', 'v3.9 por defecto: este mes + 12 ' + meses.map(m => m.mes).join(','));
-    ok(meses[0].estado.includes('Te sobrarán') && meses[0].estado.includes('838,14') && !meses[0].aviso, 'noviembre: «Te sobrarán 838,14 €» sin aviso ' + meses[0].estado);
-    ok(meses[0].tabla.includes('1.362,98') && meses[0].tabla.includes('1.928,84') && meses[0].tabla.includes('629,79') && /1,75\s€ ya gastado/.test(meses[0].tabla), 'noviembre: cuotas 1.362,98, nómina 1.928,84, variable 629,79 (1,75 ya gastado)');
+    ok((await page.$('#prevVariableAuto')) === null && (await page.getAttribute('#prevVariable', 'placeholder')) === 'Escribe un importe' && !(await txt('#prevVariableNota')).toLowerCase().includes('media'), 'no ofrece ni menciona la media del gasto variable');
+    ok(meses[0].estado.includes('Te sobrarán') && meses[0].estado.includes('1.467,93') && !meses[0].aviso, 'noviembre sin importe escrito: «Te sobrarán 1.467,93 €» ' + meses[0].estado);
+    ok(meses[0].tabla.includes('1.362,98') && meses[0].tabla.includes('1.928,84') && !meses[0].tabla.includes('629,79') && /1,75\s€ ya gastado/.test(meses[0].tabla), 'noviembre: cuotas 1.362,98, nómina 1.928,84, variable 0 (1,75 ya gastado)');
     ok(meses[0].abierto && !meses[1].abierto && meses[0].items === 8, 'detalle: abierto en el mes actual (nómina + 7 cuotas) ' + meses[0].items);
-    ok(meses[1].sobra.includes('706,88') && meses[1].aviso.includes('Antes de cobrar') && meses[1].aviso.includes('206,91') && meses[1].aviso.includes('28/12/2026'), 'diciembre: sobran 706,88 pero aviso antes de cobrar (−206,91) ' + meses[1].aviso);
-    ok(meses[2].sobra.includes('829,94') && meses[3].sobra.includes('1.193,32') && meses[4].sobra.includes('1.658,33') && !meses[4].aviso, 'enero 829,94 · febrero 1.193,32 · marzo 1.658,33 sin aviso');
+    ok(meses[1].sobra.includes('1.968,21') && !meses[1].aviso, 'diciembre sin gasto variable: sobran 1.968,21 ' + meses[1].sobra);
+    ok(meses[2].sobra.includes('2.722,81') && meses[3].sobra.includes('3.717,73') && meses[4].sobra.includes('4.814,28') && !meses[4].aviso, 'enero 2.722,81 · febrero 3.717,73 · marzo 4.814,28');
     ok(await page.isVisible('#prevNomina') && (await txt('#prevNomina')).includes('1.928,84') && (await txt('#prevNomina')).includes('día 28'), 'aviso de nómina estimada (1.928,84 el día 28)');
     ok((await page.$$eval('#prevMesesList .badge', b => b.filter(x => x.textContent === 'Estimada').length)) === 13, 'la nómina estimada está marcada en cada mes');
-    ok(await page.evaluate(() => UI.charts.prev && UI.charts.prev.data.datasets[0].data.length === 13 && UI.charts.prev.data.datasets[0].data[0] === 838.14), 'gráfico de la previsión');
+    ok(await page.evaluate(() => UI.charts.prev && UI.charts.prev.data.datasets[0].data.length === 13 && UI.charts.prev.data.datasets[0].data[0] === 1467.93), 'gráfico de la previsión');
     // Gasto variable: se puede cambiar y se guarda
     await page.fill('#prevVariable', '0'); await page.dispatchEvent('#prevVariable', 'change'); await sleep(200);
     ok((await txt('[data-prev-mes="2026-11"] [data-prev-estado]')).includes('1.467,93') && await page.evaluate(() => localStorage.getItem('finanzas.prevision.variable')) === '0', 'gasto variable 0 → noviembre sobran 1.467,93 (guardado)');
@@ -917,8 +918,8 @@ function track(page, errors, tag) {
     ok((await page.inputValue('#prevVariable')) === '0' && (await txt('[data-prev-mes="2026-12"] [data-prev-sobra]')).includes('1.968,21'), 'tras recargar se mantiene (diciembre 1.968,21)');
     await page.fill('#prevVariable', '2.500'); await page.dispatchEvent('#prevVariable', 'change'); await sleep(200);
     ok((await page.$$eval('[data-prev-estado]', e => e.filter(x => x.textContent.includes('Te faltarán')).length)) > 0 && await page.$('.prev-mes.mal') !== null, 'con 2.500 €/mes: aparece «⚠ Te faltarán»');
-    await page.click('#prevVariableAuto'); await sleep(200);
-    ok((await page.inputValue('#prevVariable')) === '' && (await txt('[data-prev-mes="2026-11"] [data-prev-sobra]')).includes('838,14'), '«Usar la media» vuelve a la media');
+    await page.fill('#prevVariable', ''); await page.dispatchEvent('#prevVariable', 'change'); await sleep(200);
+    ok((await page.inputValue('#prevVariable')) === '' && (await page.evaluate(() => localStorage.getItem('finanzas.prevision.variable'))) === null && (await txt('[data-prev-mes="2026-11"] [data-prev-sobra]')).includes('1.467,93'), 'vaciar el campo cuenta 0 €');
     await page.selectOption('#prevMeses', '25'); await sleep(200);
     ok((await page.$$('[data-prev-mes]')).length === 25, 'horizonte de 24 meses más');
     await page.selectOption('#prevMeses', '7'); await sleep(200);
@@ -929,7 +930,7 @@ function track(page, errors, tag) {
     await page.click('#recForm button[type=submit]'); await sleep(400);
     const recN = await page.evaluate(() => FinanzasApp.Store.list('recurrentes').filter(r => r.tipoIngreso === 'nomina'));
     ok(recN.length === 1 && recN[0].importe === 1928.84 && recN[0].dia === 28 && recN[0].cuentaId === 'c-banco', 'nómina recurrente creada en su cuenta');
-    ok(!(await page.isVisible('#prevNomina')) && (await txt('[data-prev-mes="2026-11"] [data-prev-sobra]')).includes('838,14') && (await page.$$eval('#prevMesesList .badge', b => b.filter(x => x.textContent === 'Estimada').length)) === 0, 'ya no es «estimada» y las cifras no cambian');
+    ok(!(await page.isVisible('#prevNomina')) && (await txt('[data-prev-mes="2026-11"] [data-prev-sobra]')).includes('1.467,93') && (await page.$$eval('#prevMesesList .badge', b => b.filter(x => x.textContent === 'Estimada').length)) === 0, 'ya no es «estimada» y las cifras no cambian');
     ok(await page.evaluate(() => FinanzasApp.Store.getMovimientos().filter(m => m.tipoIngreso === 'nomina').length) === 1, 'no se apunta ninguna nómina antes de su fecha');
     // Móvil
     await page.setViewportSize({ width: 390, height: 844 }); await sleep(300);
@@ -979,7 +980,8 @@ function track(page, errors, tag) {
     await page.selectOption('#ajVista', 'auto'); await sleep(200);
     await page.click('nav.tabs button[data-view=resumen]'); await sleep(200);
     ok((await txt('#resumenTitle')).includes('Nómina de octubre'), 'Ajustes → automático: vuelve al periodo de nómina');
-    // Previsión por periodos
+    // Previsión por periodos. El gasto variable lo escribe el usuario: se fija el importe que antes salía de la media, para seguir comprobando el aviso.
+    await page.evaluate(() => localStorage.setItem('finanzas.prevision.variable', '631.54'));
     await page.click('nav.tabs button[data-view="prevision"]'); await sleep(300);
     const per = await page.$$eval('[data-prev-mes]', els => els.map(e => ({ k: e.dataset.prevMes, t: e.querySelector('h3').textContent, estado: e.querySelector('[data-prev-estado]').textContent, aviso: e.querySelector('[data-prev-aviso]')?.textContent || '' })));
     ok(per.length === 13 && per[0].t.includes('Nómina de octubre') && per[0].t.includes('periodo actual') && per[1].t.includes('Nómina de noviembre'), 'Previsión por periodos: el actual + 12 ' + per.map(p => p.t).slice(0, 2).join(' / '));

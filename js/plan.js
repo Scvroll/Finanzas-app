@@ -12,7 +12,9 @@ function renderPlan(P) {
   const pres = PlanCore.presupuestos(Store.list('previstos')), ings = planIngresos(), m0 = P && P.meses[0];
   const filaPres = p => {
     const e = m0 && m0.presupuestosDet.find(x => x.id === p.id);
-    return `<tr data-plan-id="${p.id}"><td><strong>${esc(p.categoria)}</strong><div class="muted small">${eur(p.importe)} por ${ud} · cuenta como gasto fijo en la Previsión</div></td>
+    const solo = e && e.especial ? ` · este ${ud} ${eur(e.presupuesto)} (los demás, ${eur(e.general)})` : '';
+    return `<tr data-plan-id="${p.id}"><td><strong>${esc(p.categoria)}</strong><div class="muted small">${eur(p.importe)} por ${ud} · cuenta como gasto fijo en la Previsión${solo}</div>
+      ${e ? formExcepcion(e) : ''}</td>
       <td class="small">${e ? `Este ${ud}: ${eur(e.gastado)} gastado · ${e.excedido ? `<span class="neg">te has pasado ${eur(e.excedido)}</span>` : `<span class="pos">quedan ${eur(e.queda)}</span>`}` : ''}</td>
       <td class="num nowrap"><button class="btn-sm" data-plan-editar="${p.id}">Editar</button></td></tr>`;
   };
@@ -33,6 +35,43 @@ function renderPlan(P) {
     ${ings.length ? `<div class="table-wrap"><table class="plan-tabla"><tbody>${ings.map(filaIng).join('')}</tbody></table></div>` : '<p class="muted small">Sin ingresos previstos.</p>'}
     <p class="muted small">Añadir: <button class="btn-sm" type="button" data-plan-preset="pagas">💶 Pagas extra (junio y diciembre)</button> <button class="btn-sm" type="button" data-plan-preset="productividad">🎯 Productividad (mayo, estimada)</button> <button class="btn-sm" type="button" data-plan-preset="una">＋ Ingreso de una sola vez</button></p>`;
 }
+
+/** Formulario para cambiar el importe de un solo periodo. Vacío + Guardar, o «Volver», quita la excepción. */
+function formExcepcion(e) {
+  if (!e || !e.clave) return '';
+  const ud = e.clave.startsWith('mes:') ? 'mes' : 'periodo';
+  return `<form class="presu-solo" data-presu-solo="${esc(e.id)}" data-clave="${esc(e.clave)}">
+    <label class="small">Solo este ${ud} (€) <input name="importe" inputmode="decimal" autocomplete="off" placeholder="${esc(fmtInput(e.general))}" value="${e.especial ? esc(fmtInput(e.presupuesto)) : ''}" aria-label="Importe solo de este ${ud} para ${esc(e.categoria)}"></label>
+    <button type="submit" class="btn-sm">Guardar solo este ${ud}</button>
+    ${e.especial ? `<button type="button" class="btn-sm" data-presu-general>Volver a ${eur(e.general)}</button>` : ''}
+  </form>`;
+}
+async function guardarExcepcion(id, clave, importe) {
+  const p = Store.get('previstos', id);
+  if (!p || p.tipo !== 'presupuesto' || !clave) return;
+  const next = PlanCore.aplicarExcepcion(p, clave, importe);
+  await Store.put('previstos', next);
+  const queda = next.excepciones && Object.prototype.hasOwnProperty.call(next.excepciones, clave);
+  toast(queda ? 'Solo este periodo cambia. Los demás siguen con el importe general.' : 'Este periodo vuelve al importe general.');
+}
+document.addEventListener('submit', async e => {
+  const f = e.target && e.target.closest && e.target.closest('form[data-presu-solo]');
+  if (!f) return;
+  e.preventDefault();
+  const raw = f.importe.value.trim();
+  if (!raw) { await guardarExcepcion(f.dataset.presuSolo, f.dataset.clave, null); return; }
+  const v = parseImporte(raw);
+  if (!(v >= 0)) { toast('Escribe un importe (p. ej. 200) o déjalo vacío para volver al general'); return; }
+  await guardarExcepcion(f.dataset.presuSolo, f.dataset.clave, v);
+});
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-presu-general]');
+  if (!b) return;
+  const f = b.closest('form[data-presu-solo]');
+  if (!f) return;
+  e.preventDefault();
+  await guardarExcepcion(f.dataset.presuSolo, f.dataset.clave, null);
+});
 
 /* ---------- Diálogo ---------- */
 function planSync() {
@@ -130,13 +169,16 @@ function renderPresupuestosResumen(P) {
   card.hidden = !pres.length || P.tipo === 'anio';
   if (card.hidden) return;
   const movs = Store.getMovimientos(), ud = P.tipo === 'nomina' ? 'periodo' : 'mes', abierto = P.desde <= todayISO() && todayISO() <= P.hasta;
+  const clave = PlanCore.clavePeriodo(P.tipo === 'nomina' ? 'nomina' : 'mes', P.tipo === 'nomina' ? P.desde : P.clave);
   $('#presupuestosTitle').textContent = `Presupuestos del ${ud}`;
   $('#presupuestosBody').innerHTML = pres.map(p => {
-    const e = PlanCore.estado(p, movs, P.desde, P.hasta), w = Math.min(100, e.pct);
+    const e = PlanCore.estado(p, movs, P.desde, P.hasta, clave), w = Math.min(100, e.pct);
     return `<div class="presu" data-presu="${esc(p.categoria)}">
-      <div class="presu-top"><strong>${p.categoria === 'Combustible' ? '⛽ ' : ''}${esc(p.categoria)}</strong><span>${eur(e.gastado)} de ${eur(e.presupuesto)}</span></div>
+      <div class="presu-top"><strong>${p.categoria === 'Combustible' ? '⛽ ' : ''}${esc(p.categoria)}</strong><span data-presu-de>${eur(e.gastado)} de ${eur(e.presupuesto)}</span></div>
+      ${e.especial ? `<div class="muted small">Solo este ${ud}. Los demás siguen en ${eur(e.general)}.</div>` : ''}
       <div class="presu-bar ${e.excedido ? 'mal' : e.pct >= 85 ? 'warn' : ''}"><span style="width:${w}%"></span></div>
       <div class="small ${e.excedido ? 'neg' : 'pos'}" data-presu-estado>${e.excedido ? `⚠ Te has pasado ${eur(e.excedido)}` : `${abierto ? 'Te quedan' : 'Sobraron'} ${eur(e.queda)}`}${e.excedido ? '' : abierto ? ' este ' + ud : ' (quedan en el sobrante)'}</div>
+      ${formExcepcion(e)}
     </div>`;
-  }).join('') + `<p class="muted small" style="margin:6px 0 0">El resultado del ${ud} usa lo que has gastado de verdad; lo que no gastes del presupuesto queda en lo que te sobra.</p>`;
+  }).join('') + `<p class="muted small" style="margin:6px 0 0">El resultado del ${ud} usa lo que has gastado de verdad; lo que no gastes del presupuesto queda en lo que te sobra. «Solo este ${ud}» no cambia los demás.</p>`;
 }

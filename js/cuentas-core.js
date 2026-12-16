@@ -151,8 +151,12 @@
          desde la fecha de saldo de esa cuenta, sí).
        · Cuentas del día a día abiertas después de `inicio`: su saldo inicial entra como «Apertura de cuentas»
          (descontando lo que ya se había contado con sus movimientos anteriores a su fecha de saldo).
-     Saldo final = saldo inicial + ingresos − gastos − (lo de antes de `inicio`) − lo apuntado en cuentas de ahorro/inversión
+     Saldo final = saldo inicial + ingresos − gastos − (lo de antes de `inicio`)
        ± traspasos con cuentas de ahorro/inversión ± inversión pagada desde estas cuentas ± ajustes + apertura.
+     v3.11.1 — Un ingreso o gasto apuntado en una cuenta que NO es del día a día no entra en ingresos, gastos
+       ni en el resultado del periodo (nómina, mes o año). Sigue en el saldo de esa cuenta. Un traspaso entre
+       esa cuenta y una del día a día sigue contando en el saldo y en «Ahorrado». El componente «fuera» queda
+       en 0: antes esos movimientos se sumaban y se compensaban ahí, y el resultado no los restaba.
      Sin cuentas del día a día: ingresos − gastos acumulados desde el primer movimiento (sin inversiones).
      Todo se suma en céntimos (enteros) para no arrastrar descuadres de redondeo. */
   const EN_SALDO_POR_TIPO = { corriente: true, efectivo: true, otra: true, ahorro: false, inversion: false };
@@ -163,23 +167,37 @@
   const cent = n => Math.round((Number(n) || 0) * 100 + (Number(n) >= 0 ? 1e-7 : -1e-7));
   const COMPONENTES = ['ingresos', 'gastos', 'previo', 'fuera', 'traspasos', 'inversion', 'ajustes', 'apertura', 'inicial'];
 
+  /** Contexto para saber si un ingreso o gasto entra en el resultado del periodo. */
+  function contextoResultado(datos) {
+    const cuentas = vivos(datos && datos.cuentas);
+    const idx = indice(cuentas), liquidas = cuentas.filter(enSaldoMes), conCuentas = liquidas.length > 0;
+    const inicio = conCuentas ? liquidas.map(c => c.fechaSaldo || '0000-00-00').sort()[0] : null;
+    return { idx, conCuentas, inicio, liq: new Set(liquidas.map(c => c.id)), liquidas };
+  }
+  /** v3.11.1: false solo si el movimiento está en una cuenta que no es del día a día, hay cuentas del día a día
+      y su fecha es de ese saldo (desde `inicio`). Sigue contando lo sin cuenta, lo anterior al inicio y todo
+      cuando no hay ninguna cuenta del día a día. Los traspasos no pasan por aquí. */
+  function cuentaEnResultado(m, ctx) {
+    if (!ctx || !ctx.conCuentas || !m || !m.fecha || String(m.fecha) < ctx.inicio) return true;
+    const cu = resolver(m, ctx.idx);
+    return !(cu && !ctx.liq.has(cu.id));
+  }
+
   /** Apuntes del saldo del mes: { fecha, k (componente), c (importe en céntimos) }. */
   function eventosSaldoMes(datos) {
-    const cuentas = vivos(datos.cuentas), idx = indice(cuentas), ev = [];
-    const liquidas = cuentas.filter(enSaldoMes), liq = new Set(liquidas.map(c => c.id));
-    const conCuentas = liquidas.length > 0;
-    const inicio = conCuentas ? liquidas.map(c => c.fechaSaldo || '0000-00-00').sort()[0] : null;
+    const ctx = contextoResultado(datos), { idx, conCuentas, inicio, liq, liquidas } = ctx;
+    const cuentas = vivos(datos.cuentas), ev = [];
     const previos = new Map(); let nSinCuenta = 0, primera = null;
     const push = (fecha, k, c) => { if (fecha && c) ev.push({ fecha, k, c }); };
     for (const m of vivos(datos.movimientos)) {
       if (m.financiadoPor || !m.fecha) continue;
       const c = cent(m.importe) * (m.tipo === 'ingreso' ? 1 : -1);
       if (!primera || m.fecha < primera) primera = m.fecha;
+      if (conCuentas && m.fecha < inicio) { push(m.fecha, m.tipo === 'ingreso' ? 'ingresos' : 'gastos', c); push(m.fecha, 'previo', -c); continue; }   // antes de tus cuentas: no cuenta en el saldo
+      if (!cuentaEnResultado(m, ctx)) continue;   // v3.11.1: cuenta de ahorro/inversión: ni resultado ni saldo del día a día
       push(m.fecha, m.tipo === 'ingreso' ? 'ingresos' : 'gastos', c);
-      if (conCuentas && m.fecha < inicio) { push(m.fecha, 'previo', -c); continue; }   // antes de tus cuentas: no cuenta
       const cu = resolver(m, idx);
-      if (cu && !liq.has(cu.id)) push(m.fecha, 'fuera', -c);
-      else if (cu) { if (m.fecha < (cu.fechaSaldo || '0000-00-00')) previos.set(cu.id, (previos.get(cu.id) || 0) + c); }
+      if (cu) { if (m.fecha < (cu.fechaSaldo || '0000-00-00')) previos.set(cu.id, (previos.get(cu.id) || 0) + c); }
       else if (conCuentas) nSinCuenta++;
     }
     const K = { 'traspaso-entrada': 'traspasos', 'traspaso-salida': 'traspasos', compra: 'inversion', venta: 'inversion', ajuste: 'ajustes' };
@@ -237,7 +255,7 @@
   }
 
   const api = { TIPOS_CUENTA, ICONO_TIPO, normNombre, indice, resolver, flujos, historial, saldoEn, saldos, serieMensual, diferenciaAjuste, invertidoPeriodo, traspasosPeriodo, enRango, nombresSinCuenta, usos,
-    EN_SALDO_POR_TIPO, enSaldoPorDefecto, enSaldoMes, eventosSaldoMes, saldosMensuales, saldosRangos, saldoMes, saldoPeriodo, saldoAnio, saldoDisponibleEn, finDeMes };
+    EN_SALDO_POR_TIPO, enSaldoPorDefecto, enSaldoMes, contextoResultado, cuentaEnResultado, eventosSaldoMes, saldosMensuales, saldosRangos, saldoMes, saldoPeriodo, saldoAnio, saldoDisponibleEn, finDeMes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CuentasCore = api;
 })(typeof self !== 'undefined' ? self : globalThis);

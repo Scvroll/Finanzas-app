@@ -25,11 +25,11 @@ const prevItem = it => {
   return `<tr class="prev-item${it.vencida ? ' vencida' : ''}${it.previsto ? ' prev-previsto' : ''}${recPend ? ' prev-rec-pend' : ''}"><td class="nowrap">${fmtFecha(it.fecha).slice(0, 5)}</td><td>${esc(it.concepto)}${badge}${btn}<div class="muted small">${sub}</div></td><td class="num ${it.tipo === 'ingreso' ? 'pos' : 'neg'}">${it.tipo === 'ingreso' ? '+' : '−'}${eur(it.importe)}</td></tr>`;
 };
 // v3.9: presupuestos (gasto fijo del periodo: lo que queda) e ingresos previstos que has quitado de la Previsión
-const prevPresu = m => m.presupuestosDet.map(x => `<tr class="prev-item prev-presu"><td class="nowrap"></td><td>Presupuesto ${esc(x.categoria)} <span class="badge">${eur(x.presupuesto)}</span><div class="muted small">Gasto fijo (presupuesto)${x.gastado ? ` · ya gastado ${eur(x.gastado)}${x.excedido ? `, te has pasado ${eur(x.excedido)}` : ''}` : ''}</div></td><td class="num neg">${x.queda ? '−' : ''}${eur(x.queda)}</td></tr>`).join('');
+const prevPresu = m => m.presupuestosDet.map(x => `<tr class="prev-item prev-presu"><td class="nowrap"></td><td>Presupuesto ${esc(x.categoria)} <span class="badge">${eur(x.presupuesto)}</span>${x.especial ? ` <span class="badge">Solo este ${x.clave.startsWith('mes:') ? 'mes' : 'periodo'}</span>` : ''}<div class="muted small">Gasto fijo (presupuesto)${x.especial ? ` · el general sigue en ${eur(x.general)}` : ''}${x.gastado ? ` · ya gastado ${eur(x.gastado)}${x.excedido ? `, te has pasado ${eur(x.excedido)}` : ''}` : ''}</div>${typeof formExcepcion === 'function' ? formExcepcion(x) : ''}</td><td class="num neg">${x.queda ? '−' : ''}${eur(x.queda)}</td></tr>`).join('');
 const prevExcl = m => (m.excluidos || []).map(x => `<tr class="prev-item prev-excluido"><td class="nowrap">${fmtFecha(x.fecha).slice(0, 5)}</td><td>${esc(x.concepto)} <span class="badge">No incluido</span><div class="muted small">Lo has quitado de la Previsión (Planificación)</div></td><td class="num muted">${eur(x.importe)}</td></tr>`).join('');
 const prevItems = (m, vacio) => m.items.length || m.presupuestosDet.length || (m.excluidos || []).length ? m.items.map(prevItem).join('') + prevPresu(m) + prevExcl(m)
   : `<tr><td colspan="3" class="empty">${vacio}</td></tr>`;
-const filaPresu = (m, fila) => m.presupuestosDet.length ? fila(`Presupuestos (gasto fijo): ${m.presupuestosDet.map(x => esc(x.categoria)).join(', ')}${m.actual ? ' · lo que queda' : ''}`, m.presupuestos, '−', 'prev-presu-fila') : '';
+const filaPresu = (m, fila) => m.presupuestosDet.length ? fila(`Presupuestos (gasto fijo): ${m.presupuestosDet.map(x => esc(x.categoria) + (x.especial ? ` ${eur(x.presupuesto)} solo aquí` : '')).join(', ')}${m.actual ? ' · lo que queda' : ''}`, m.presupuestos, '−', 'prev-presu-fila') : '';
 /** v3.8: tarjeta de un periodo de nómina (de la nómina al día antes de la siguiente). */
 function tarjetaPeriodo(m, i) {
   const ok = m.sobra >= 0, s = m.seAcaba;
@@ -65,12 +65,11 @@ function renderPrevision() {
   $('#prevChartTitle').textContent = nom ? 'Lo que sobra al llegar cada nómina' : 'Saldo previsto a fin de cada mes';
   const vGuardado = prevLS(PREV_KEY_VAR), inp = $('#prevVariable');
   if (document.activeElement !== inp) inp.value = vGuardado === null || vGuardado === '' ? '' : fmtInput(Number(vGuardado));
-  inp.placeholder = fmtInput(P.gastoVariableAuto.importe) + ' (media)';
-  $('#prevVariableAuto').hidden = vGuardado === null || vGuardado === '';
-  const a = P.gastoVariableAuto;
-  $('#prevVariableNota').textContent = (vGuardado === null || vGuardado === ''
-    ? (a.meses.length ? `Gasto variable: ${eur(a.importe)} al ${ud}, la media de ${a.meses.map(m => monthLabel(m)).join(', ')} (gastos marcados como «variable»${P.presupuestos.length ? `, sin ${P.presupuestos.map(p => p.categoria).join(', ')}, que tiene${P.presupuestos.length === 1 ? '' : 'n'} presupuesto` : ''}).` : 'Aún no hay meses completos con gastos variables: se cuenta 0 €. Escribe una estimación si quieres.')
-    : `Gasto variable: ${eur(P.gastoVariable)} al ${ud} (lo has escrito tú; la media sería ${eur(a.importe)}).`) + ` En el ${ud} actual solo se resta lo que falta por gastar.`
+  inp.placeholder = 'Escribe un importe';
+  const vacio = vGuardado === null || vGuardado === '';
+  $('#prevVariableNota').textContent = (vacio
+    ? `Gasto variable: 0 €. Escribe un importe si quieres que la previsión lo cuente.`
+    : `Gasto variable: ${eur(P.gastoVariable)} al ${ud} (lo has escrito tú).`) + ` En el ${ud} actual solo se resta lo que falta por gastar de ese importe.`
     + (nom ? ' Cada periodo empieza el día que esperas la nómina e incluye los gastos fijos, las cuotas y el gasto variable hasta la siguiente.' : '');
   renderPlan(P);   // v3.9 (plan.js)
   // Nómina estimada
@@ -124,7 +123,6 @@ $('#prevVariable').addEventListener('change', e => {
   if (!(v >= 0)) { toast('Escribe un importe (p. ej. 400 o 400,50)'); return; }
   prevLS(PREV_KEY_VAR, String(FC.round2(v))); renderPrevision();
 });
-$('#prevVariableAuto').addEventListener('click', () => { prevLS(PREV_KEY_VAR, null); $('#prevVariable').value = ''; renderPrevision(); });
 $('#prevNomina').addEventListener('click', e => {
   if (!e.target.closest('#prevNominaRec')) return;
   const ne = PrevisionCore.nominaEstimada(Store.getMovimientos(), Store.list('recurrentes'), todayISO()); if (!ne) return;

@@ -369,6 +369,8 @@ select.cuenta-sel{width:100%}
 .presu-bar span{display:block;height:100%;background:var(--ok)}
 .presu-bar.warn span{background:var(--warn,#d97706)}
 .presu-bar.mal span{background:var(--danger)}
+.presu-solo{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.presu-solo input{width:6.5rem;padding:6px 8px}
 .prev-excluido td{opacity:.65}
 @media (max-width:600px){.plan-meses{grid-template-columns:repeat(4,minmax(0,1fr))}.plan-tabla td{display:block;border-bottom:0;padding:2px 4px}.plan-tabla tr{display:block;border-bottom:1px solid var(--border);padding:4px 0}.plan-tabla td.num{text-align:left}}
 
