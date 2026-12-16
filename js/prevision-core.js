@@ -4,13 +4,13 @@
              + ingresos previstos (recurrentes de ingreso; nómina: la recurrente o, si no hay, una ESTIMADA con la última)
              − gastos fijos (recurrentes de gasto)
              − cuotas de deudas sin pagar de ese mes (las vencidas sin marcar se suman al mes actual)
-             − gasto variable estimado (editable; por defecto, la media de los últimos meses completos)
+             − gasto variable estimado (solo el importe que escribas; si lo dejas vacío, 0 €)
              = lo que te sobra (o falta) al acabar el mes, que pasa al siguiente.
    En el mes actual solo cuenta lo que queda pendiente (lo ya apuntado o pagado está en el saldo de hoy).
    v3.9 (planificación, colección «previstos», ver plan-core.js):
    - Presupuestos por categoría (p. ej. Combustible 200 € por nómina): cuentan como gasto fijo en cada periodo; en el actual,
      solo lo que queda (presupuesto − lo ya gastado de esa categoría). Para no contarlo dos veces, los recurrentes de esa
-     categoría no se suman aparte y esa categoría no entra en la media del gasto variable.
+     categoría no se suman aparte y esa categoría no cuenta como «ya gastado» del gasto variable.
    - Ingresos previstos (pagas extra, productividad, ingresos puntuales): se suman el mes que tocan (con la nómina o el día
      indicado). Si ya hay un ingreso real que los cumple (enlazado o de su categoría ese mes), se usa el real y no el previsto.
    - Día especial de un recurrente en un mes (p. ej. la nómina de diciembre el 22): ese periodo empieza antes y es más largo. */
@@ -27,8 +27,8 @@
   const variableDe = (movs, ym, excluir = null) => movs.filter(m => vivo(m) && m.tipo === 'gasto' && m.naturaleza === 'variable' && !m.deudaId && !m.financiadoPor && String(m.fecha).startsWith(ym) && !(excluir && excluir.has(m.categoria)))
     .reduce((s, m) => s + cent(m.importe), 0);
 
-  /** Media del gasto variable de los últimos `n` meses completos (anteriores al actual) que tienen movimientos. 0 si no hay. */
-  /** `excluir` (v3.9): categorías con presupuesto, que ya se cuentan aparte. */
+  /** Media histórica del gasto variable. La Previsión ya no la usa (v3.11.1): solo cuenta el importe escrito.
+      `excluir` (v3.9): categorías con presupuesto, que ya se cuentan aparte. */
   function gastoVariableMedio(movimientos, hoy, n = 3, excluir = null) {
     const ym0 = hoy.slice(0, 7), movs = (movimientos || []).filter(vivo);
     const meses = [...new Set(movs.map(m => String(m.fecha).slice(0, 7)))].filter(ym => ym < ym0).sort().slice(-n);
@@ -98,7 +98,7 @@
   /**
    * prevision({ hoy, saldoHoy, movimientos, recurrentes, deudas, meses = 7, gastoVariable = null, esLiquido, porNomina = false })
    * - saldoHoy: saldo real de las cuentas del día a día al final de `hoy`.
-   * - gastoVariable: € al mes (o por periodo de nómina); null = media automática.
+   * - gastoVariable: € al mes (o por periodo de nómina) que haya escrito el usuario. Vacío o no numérico = 0.
    * - esLiquido(m): opcional; si un movimiento apuntado con fecha futura no es de una cuenta del día a día, no cuenta.
    * - porNomina (v3.8): por periodos de nómina (de nómina a nómina) en vez de meses naturales. Si no hay nómina
    *   (ni recurrente ni una reciente para estimarla), se usan meses naturales (resultado.modo = 'mes').
@@ -107,8 +107,8 @@
   function prevision({ hoy, saldoHoy = 0, movimientos = [], recurrentes = [], deudas = [], meses = 7, gastoVariable = null, esLiquido = null, porNomina = false, previstos = [] }) {
     const ym0 = hoy.slice(0, 7), movs = movimientos.filter(vivo), n = Math.max(1, meses | 0);
     const pres = PL.presupuestos(previstos), catPres = new Set(pres.map(p => p.categoria));
-    const auto = gastoVariableMedio(movs, hoy, 3, catPres);
-    const varMes = gastoVariable === null || gastoVariable === undefined || gastoVariable === '' || !isFinite(Number(gastoVariable)) ? auto.importe : Math.max(0, Number(gastoVariable));
+    // v3.11.1: no hay media automática. Vacío = 0 €; solo cuenta el importe escrito.
+    const varMes = gastoVariable === null || gastoVariable === undefined || gastoVariable === '' || !isFinite(Number(gastoVariable)) ? 0 : Math.max(0, Number(gastoVariable));
     const nomEst = nominaEstimada(movs, recurrentes, hoy);
     let lista = porNomina ? periodosPrevistos(movs, recurrentes, nomEst, hoy, n) : null;
     const modo = lista ? 'nomina' : 'mes';
@@ -231,7 +231,7 @@
       ini = fin;
       return r;
     });
-    return { hoy, modo, meses: out, gastoVariable: varMes, gastoVariableAuto: auto, nominaEstimada: nomEst, presupuestos: pres, recurrentesEnPresupuesto: enPresupuesto, cumplidos };
+    return { hoy, modo, meses: out, gastoVariable: varMes, nominaEstimada: nomEst, presupuestos: pres, recurrentesEnPresupuesto: enPresupuesto, cumplidos };
   }
 
   const api = { prevision, gastoVariableMedio, nominaEstimada, periodosPrevistos };

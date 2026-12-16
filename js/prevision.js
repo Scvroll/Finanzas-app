@@ -65,12 +65,11 @@ function renderPrevision() {
   $('#prevChartTitle').textContent = nom ? 'Lo que sobra al llegar cada nómina' : 'Saldo previsto a fin de cada mes';
   const vGuardado = prevLS(PREV_KEY_VAR), inp = $('#prevVariable');
   if (document.activeElement !== inp) inp.value = vGuardado === null || vGuardado === '' ? '' : fmtInput(Number(vGuardado));
-  inp.placeholder = fmtInput(P.gastoVariableAuto.importe) + ' (media)';
-  $('#prevVariableAuto').hidden = vGuardado === null || vGuardado === '';
-  const a = P.gastoVariableAuto;
-  $('#prevVariableNota').textContent = (vGuardado === null || vGuardado === ''
-    ? (a.meses.length ? `Gasto variable: ${eur(a.importe)} al ${ud}, la media de ${a.meses.map(m => monthLabel(m)).join(', ')} (gastos marcados como «variable»${P.presupuestos.length ? `, sin ${P.presupuestos.map(p => p.categoria).join(', ')}, que tiene${P.presupuestos.length === 1 ? '' : 'n'} presupuesto` : ''}).` : 'Aún no hay meses completos con gastos variables: se cuenta 0 €. Escribe una estimación si quieres.')
-    : `Gasto variable: ${eur(P.gastoVariable)} al ${ud} (lo has escrito tú; la media sería ${eur(a.importe)}).`) + ` En el ${ud} actual solo se resta lo que falta por gastar.`
+  inp.placeholder = 'Escribe un importe';
+  const vacio = vGuardado === null || vGuardado === '';
+  $('#prevVariableNota').textContent = (vacio
+    ? `Gasto variable: 0 €. Escribe un importe si quieres que la previsión lo cuente.`
+    : `Gasto variable: ${eur(P.gastoVariable)} al ${ud} (lo has escrito tú).`) + ` En el ${ud} actual solo se resta lo que falta por gastar de ese importe.`
     + (nom ? ' Cada periodo empieza el día que esperas la nómina e incluye los gastos fijos, las cuotas y el gasto variable hasta la siguiente.' : '');
   renderPlan(P);   // v3.9 (plan.js)
   // Nómina estimada
@@ -124,7 +123,6 @@ $('#prevVariable').addEventListener('change', e => {
   if (!(v >= 0)) { toast('Escribe un importe (p. ej. 400 o 400,50)'); return; }
   prevLS(PREV_KEY_VAR, String(FC.round2(v))); renderPrevision();
 });
-$('#prevVariableAuto').addEventListener('click', () => { prevLS(PREV_KEY_VAR, null); $('#prevVariable').value = ''; renderPrevision(); });
 $('#prevNomina').addEventListener('click', e => {
   if (!e.target.closest('#prevNominaRec')) return;
   const ne = PrevisionCore.nominaEstimada(Store.getMovimientos(), Store.list('recurrentes'), todayISO()); if (!ne) return;

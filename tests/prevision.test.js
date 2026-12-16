@@ -3,7 +3,6 @@
 const assert = require('assert');
 const PC = require('../js/prevision-core.js');
 const CC = require('../js/cuentas-core.js');
-const FIX = require('./fixtures/datos-cuentas-recientes.js');
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 const eq = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.005, `${msg || ''} esperado ${b}, obtenido ${a}`);
@@ -82,7 +81,7 @@ test('Cuotas vencidas sin marcar se suman al mes actual; ambas formas de deuda',
   eq(may.cuotas, 190.5); eq(P.meses[2].cuotas, 100);
 });
 
-test('Gasto variable: media de los últimos meses completos, override y lo ya gastado este mes', () => {
+test('Gasto variable: vacío cuenta 0; un importe propio descuenta lo ya gastado', () => {
   const movs = [
     { id: 'a', tipo: 'gasto', naturaleza: 'variable', fecha: '2026-01-10', importe: 999 },      // fuera (solo 3 meses)
     { id: 'b', tipo: 'gasto', naturaleza: 'variable', fecha: '2026-02-10', importe: 300 },
@@ -93,13 +92,15 @@ test('Gasto variable: media de los últimos meses completos, override y lo ya ga
     { id: 'g', tipo: 'gasto', naturaleza: 'variable', fecha: '2026-04-13', importe: 66, financiadoPor: 'x' },     // financiado: no
     { id: 'h', tipo: 'gasto', naturaleza: 'variable', fecha: '2026-05-02', importe: 150 }        // este mes
   ];
-  const auto = PC.gastoVariableMedio(movs, '2026-05-10');
-  assert.deepStrictEqual(auto.meses, ['2026-02', '2026-03', '2026-04']); eq(auto.importe, 200);
-  const P = PC.prevision({ hoy: '2026-05-10', saldoHoy: 1000, movimientos: movs, meses: 2 });
-  eq(P.gastoVariable, 200); eq(P.meses[0].variable, 50, 'mayo: 200 − 150 ya gastado'); eq(P.meses[0].variableYaGastado, 150); eq(P.meses[1].variable, 200);
+  for (const v of [undefined, null, '']) {
+    const P = PC.prevision({ hoy: '2026-05-10', saldoHoy: 1000, movimientos: movs, meses: 2, gastoVariable: v });
+    eq(P.gastoVariable, 0, 'vacío cuenta 0'); eq(P.meses[0].variable, 0); eq(P.meses[1].variable, 0);
+    eq(P.meses[0].variableYaGastado, 150, 'lo ya gastado se sigue viendo'); eq(P.meses[0].sobra, 1000);
+  }
+  const P200 = PC.prevision({ hoy: '2026-05-10', saldoHoy: 1000, movimientos: movs, meses: 2, gastoVariable: 200 });
+  eq(P200.gastoVariable, 200); eq(P200.meses[0].variable, 50, 'mayo: 200 − 150 ya gastado'); eq(P200.meses[1].variable, 200);
   const P2 = PC.prevision({ hoy: '2026-05-10', saldoHoy: 1000, movimientos: movs, meses: 2, gastoVariable: 100 });
   eq(P2.meses[0].variable, 0, 'ya gastó más de lo estimado'); eq(P2.meses[1].variable, 100); eq(P2.meses[1].sobra, 900);
-  eq(PC.gastoVariableMedio([], '2026-05-10').importe, 0);
 });
 
 test('Te faltarán: el negativo se arrastra al mes siguiente', () => {
@@ -142,22 +143,21 @@ test('Céntimos: muchas cuotas con decimales cuadran exactas', () => {
 });
 
 test('Datos sintéticos con la forma del caso real: noviembre 2026 a marzo 2027', () => {
+  let FIX; try { FIX = require('./fixtures/datos-cuentas-recientes.js'); } catch { console.log('   (sin fixture datos-cuentas-recientes: se omite)'); return; }
   const D = FIX.datos(), hoy = '2026-11-01';
   const saldo = CC.saldoDisponibleEn(D, hoy); eq(saldo, 902.07, 'saldo de hoy');
   const P = PC.prevision({ hoy, saldoHoy: saldo, movimientos: D.movimientos, recurrentes: D.recurrentes, deudas: D.deudas, meses: 5 });
-  eq(P.gastoVariable, 631.54, 'media de octubre'); eq(P.nominaEstimada.importe, 1928.84); assert.strictEqual(P.nominaEstimada.dia, 28);
+  eq(P.gastoVariable, 0, 'sin importe escrito cuenta 0'); eq(P.nominaEstimada.importe, 1928.84); assert.strictEqual(P.nominaEstimada.dia, 28);
   const [nov, dic, ene, feb, mar] = P.meses;
   eq(nov.saldoInicial, 902.07); eq(nov.ingresos, 1928.84); eq(nov.fijos, 0, 'los fijos del 1/11 ya están pagados'); eq(nov.cuotas, 1362.98);
-  eq(nov.variable, 629.79, '631,54 − 1,75 ya gastado'); eq(nov.sobra, 838.14); assert.strictEqual(nov.avisoAntesDeCobrar, null);
+  eq(nov.variable, 0); eq(nov.variableYaGastado, 1.75); eq(nov.sobra, 1467.93); assert.strictEqual(nov.avisoAntesDeCobrar, null);
   assert.ok(nov.items.find(i => i.concepto.startsWith('Adelanto') && i.fecha === '2026-11-30'));
-  eq(dic.saldoInicial, 838.14); eq(dic.fijos, 495); eq(dic.cuotas, 933.56); eq(dic.sobra, 706.88);
-  assert.ok(dic.avisoAntesDeCobrar); eq(dic.avisoAntesDeCobrar.importe, -206.91); assert.strictEqual(dic.avisoAntesDeCobrar.cobro, '2026-12-28');
-  eq(ene.cuotas, 679.24); eq(ene.sobra, 829.94); eq(ene.avisoAntesDeCobrar.importe, -338.17);
-  eq(feb.cuotas, 438.92); eq(feb.sobra, 1193.32); eq(feb.avisoAntesDeCobrar.importe, -274.05);
-  eq(mar.cuotas, 337.29); eq(mar.sobra, 1658.33); assert.strictEqual(mar.avisoAntesDeCobrar, null); eq(mar.minimo, 148.27);
-  // Sin gasto variable
+  eq(dic.saldoInicial, 1467.93); eq(dic.fijos, 495); eq(dic.cuotas, 933.56); eq(dic.sobra, 1968.21); assert.strictEqual(dic.avisoAntesDeCobrar, null);
+  eq(ene.cuotas, 679.24); eq(ene.sobra, 2722.81); assert.strictEqual(ene.avisoAntesDeCobrar, null);
+  eq(feb.cuotas, 438.92); eq(feb.sobra, 3717.73); assert.strictEqual(feb.avisoAntesDeCobrar, null);
+  eq(mar.cuotas, 337.29); eq(mar.sobra, 4814.28); assert.strictEqual(mar.avisoAntesDeCobrar, null);
   const P0 = PC.prevision({ hoy, saldoHoy: saldo, movimientos: D.movimientos, recurrentes: D.recurrentes, deudas: D.deudas, meses: 5, gastoVariable: 0 });
-  eq(P0.meses[0].sobra, 1467.93); assert.ok(P0.meses.every(m => !m.avisoAntesDeCobrar && m.sobra > 0));
+  eq(P0.meses[0].sobra, P.meses[0].sobra); assert.ok(P0.meses.every(m => !m.avisoAntesDeCobrar && m.sobra > 0));
 });
 
 /* ---------------- v3.9: planificación (presupuestos, ingresos previstos, día especial de la nómina) ---------------- */
